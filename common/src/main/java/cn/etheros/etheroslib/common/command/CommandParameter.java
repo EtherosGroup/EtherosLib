@@ -140,10 +140,6 @@ public final class CommandParameter {
         return completer;
     }
 
-    String usage() {
-        return optional ? '[' + name + ']' : '<' + name + '>';
-    }
-
     Object parse(String input) throws CommandArgumentException {
         Objects.requireNonNull(input, "input");
         return argumentType.parse(input);

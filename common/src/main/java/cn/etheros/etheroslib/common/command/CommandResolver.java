@@ -13,7 +13,8 @@ import java.util.logging.Logger;
  * 命令解析与补全
  *
  * <p>执行与补全共用同一棵命令树，平台差异由 CommandSender 抽象承担；
- * 失败时先经 {@link CommandErrorHandler} 生成文案，未命中再回退内置默认
+ * 本类只负责解析与执行，失败时把 {@link CommandErrorContext} 交给匹配到的最内层
+ * {@link CommandErrorHandler}，不产生任何面向玩家的文本、也不发送消息
  *
  * @author 西博卡兹
  * @since 1.1.0
@@ -39,8 +40,8 @@ final class CommandResolver {
         String command = root.name();
 
         if (!root.isPermitted(sender)) {
-            return deny(CommandErrorContext.permissionDenied(sender, command, label, rawArgs,
-                    root.path(), root.permission()), root.action());
+            return handle(CommandErrorContext.permissionDenied(sender, command, label,
+                    root.path(), root.subCommandNames(), rawArgs, root.permission(), null), root.action(), false);
         }
         CommandNode node = root;
         int index = 0;
@@ -50,30 +51,33 @@ final class CommandResolver {
                 break;
             }
             if (!child.isPermitted(sender)) {
-                return deny(CommandErrorContext.permissionDenied(sender, command, label, rawArgs,
-                        child.path(), child.permission()), child.action());
+                CommandAction childAction = child.action();
+                return handle(CommandErrorContext.permissionDenied(sender, command, label,
+                        child.path(), child.subCommandNames(), rawArgs, child.permission(),
+                        childAction == null ? null : childAction.parameterInfos()), childAction, false);
             }
             node = child;
             index++;
         }
         CommandAction action = node.action();
         if (action == null) {
-            return deny(CommandErrorContext.usageRequired(CommandError.NO_EXECUTOR, sender, command, label,
-                    rawArgs, node.path(), usage(label, node, null), 0, 0), null);
+            return handle(CommandErrorContext.noExecutor(sender, command, label,
+                    node.path(), node.subCommandNames(), rawArgs), null, false);
         }
         Class<?> senderType = action.senderType();
         if (senderType != null && !senderType.isInstance(sender) && !senderType.isInstance(sender.raw())) {
             CommandError error = isPlayerType(senderType)
                     ? CommandError.PLAYER_ONLY : CommandError.SENDER_MISMATCH;
-            return deny(CommandErrorContext.senderMismatch(error, sender, command, label, rawArgs,
-                    node.path(), senderType), action);
+            return handle(CommandErrorContext.senderMismatch(error, sender, command, label,
+                    node.path(), node.subCommandNames(), rawArgs, senderType, action.parameterInfos()), action, false);
         }
         int remaining = rawArgs.length - index;
         int required = action.requiredCount();
         int maximum = action.parameterCount();
         if (remaining < required || remaining > maximum) {
-            return deny(CommandErrorContext.usageRequired(CommandError.INVALID_ARGUMENT_COUNT, sender, command,
-                    label, rawArgs, node.path(), usage(label, node, action), required, maximum), action);
+            return handle(CommandErrorContext.invalidArgumentCount(sender, command, label,
+                    node.path(), node.subCommandNames(), rawArgs,
+                    action.parameterInfos(), required, maximum), action, false);
         }
         Object[] values = new Object[maximum];
         for (int offset = 0; offset < remaining; offset++) {
@@ -81,8 +85,9 @@ final class CommandResolver {
             try {
                 values[offset] = parameter.parse(rawArgs[index + offset]);
             } catch (CommandArgumentException exception) {
-                return deny(CommandErrorContext.invalidArgument(sender, command, label, rawArgs,
-                        node.path(), parameter.name(), rawArgs[index + offset], exception.getMessage()), action);
+                return handle(CommandErrorContext.invalidArgument(sender, command, label,
+                        node.path(), node.subCommandNames(), rawArgs, action.parameterInfos(),
+                        parameter.name(), rawArgs[index + offset], exception.getMessage()), action, false);
             }
         }
         CommandContext context = new CommandContext(sender, command, label, rawArgs, node.path(),
@@ -91,22 +96,12 @@ final class CommandResolver {
             action.executor().execute(context);
             return true;
         } catch (CommandArgumentException exception) {
-            return deny(CommandErrorContext.invalidArgument(sender, command, label, rawArgs,
-                    node.path(), "", "", exception.getMessage()), action);
+            return handle(CommandErrorContext.invalidArgument(sender, command, label,
+                    node.path(), node.subCommandNames(), rawArgs, action.parameterInfos(),
+                    "", "", exception.getMessage()), action, false);
         } catch (Exception exception) {
-            CommandErrorContext errorContext = CommandErrorContext.executionError(sender, command, label,
-                    rawArgs, node.path(), exception);
-            String message = resolveMessage(errorContext, action);
-            if (message == null) {
-                if (exception instanceof RuntimeException) {
-                    throw (RuntimeException) exception;
-                }
-                throw new IllegalStateException(exception);
-            }
-            if (!message.isEmpty()) {
-                sender.sendMessage(message);
-            }
-            return false;
+            return handle(CommandErrorContext.executionError(sender, command, label,
+                    node.path(), node.subCommandNames(), rawArgs, action.parameterInfos(), exception), action, true);
         }
     }
 
@@ -146,64 +141,49 @@ final class CommandResolver {
         return TabResult.merge(candidates, context.current());
     }
 
-    private boolean deny(CommandErrorContext context, CommandAction action) {
-        String message = resolveMessage(context, action);
-        if (message == null) {
-            message = context.defaultMessage();
+    /**
+     * 交给匹配到的处理器；命中后由处理器全权负责，框架不再发送任何内容
+     *
+     * @param rethrowWhenUnhandled 无处理器时是否把异常原样抛给服务端（仅执行异常）
+     */
+    private boolean handle(CommandErrorContext context, CommandAction action, boolean rethrowWhenUnhandled) {
+        CommandErrorHandler handler = resolve(context.error(), action);
+        if (handler == null) {
+            if (rethrowWhenUnhandled) {
+                Throwable exception = context.exception();
+                if (exception instanceof RuntimeException) {
+                    throw (RuntimeException) exception;
+                }
+                throw new IllegalStateException(exception);
+            }
+            return false;
         }
-        if (!message.isEmpty()) {
-            context.sender().sendMessage(message);
+        try {
+            handler.onError(context);
+        } catch (RuntimeException exception) {
+            LOGGER.log(Level.WARNING, "命令错误处理器抛出异常：" + context.error(), exception);
         }
         return false;
     }
 
-    private String resolveMessage(CommandErrorContext context, CommandAction action) {
+    private CommandErrorHandler resolve(CommandError error, CommandAction action) {
         if (action != null) {
-            String message = invoke(action.handler(context.error()), context);
-            if (message != null) {
-                return message;
+            CommandErrorHandler handler = action.handler(error);
+            if (handler != null) {
+                return handler;
             }
-            message = invoke(action.fallbackHandler(), context);
-            if (message != null) {
-                return message;
+            if (action.fallbackHandler() != null) {
+                return action.fallbackHandler();
             }
         }
-        String message = invoke(commandErrorHandler, context);
-        if (message != null) {
-            return message;
+        if (commandErrorHandler != null) {
+            return commandErrorHandler;
         }
-        return invoke(defaultErrorHandler, context);
-    }
-
-    private String invoke(CommandErrorHandler handler, CommandErrorContext context) {
-        if (handler == null) {
-            return null;
-        }
-        try {
-            return handler.message(context);
-        } catch (RuntimeException exception) {
-            LOGGER.log(Level.WARNING, "命令错误文案处理失败，回退默认文案", exception);
-            return null;
-        }
+        return defaultErrorHandler;
     }
 
     private boolean isPlayerType(Class<?> type) {
         String simpleName = type.getSimpleName();
         return "Player".equals(simpleName) || "ProxiedPlayer".equals(simpleName);
-    }
-
-    private String usage(String label, CommandNode node, CommandAction action) {
-        StringBuilder builder = new StringBuilder("用法：/").append(label == null ? node.name() : label);
-        for (String segment : node.path()) {
-            builder.append(' ').append(segment);
-        }
-        if (action == null) {
-            builder.append(" <子命令>");
-        } else if (!node.usage().isEmpty()) {
-            builder.append(' ').append(node.usage());
-        } else if (!action.parameterUsage().isEmpty()) {
-            builder.append(' ').append(action.parameterUsage());
-        }
-        return builder.toString();
     }
 }

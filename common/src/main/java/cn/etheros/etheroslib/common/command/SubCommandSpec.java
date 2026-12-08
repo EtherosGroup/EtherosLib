@@ -19,7 +19,7 @@ import java.util.Set;
  * public SubCommandSpec info() {
  *     return SubCommandSpec.builder()
  *             .sender(Player.class)
- *             .onError(CommandError.PLAYER_ONLY, "请以玩家身份执行")
+ *             .onError(CommandError.PLAYER_ONLY, context -> context.sender().sendMessage("请以玩家身份执行"))
  *             .execute(context -> {
  *                 Player player = context.sender(Player.class);
  *             })
@@ -27,8 +27,8 @@ import java.util.Set;
  * }
  * }</pre>
  *
- * <p>错误文案的查找顺序：{@link #builder() 指定的单个错误类型} → 子命令兜底 →
- * 命令实例实现的 {@link CommandErrorHandler} → 注册表默认 → 内置默认
+ * <p>错误处理的查找顺序：{@link #builder() 指定的单个错误类型} → 子命令兜底 →
+ * 命令实例实现的 {@link CommandErrorHandler} → 注册表默认；全部缺失时静默（执行异常除外）
  *
  * @author 西博卡兹
  * @since 2.0.0
@@ -153,19 +153,7 @@ public final class SubCommandSpec {
         }
 
         /**
-         * 指定单个错误类型的文案
-         *
-         * @param error   错误类型
-         * @param message 固定文案
-         */
-        public Builder onError(CommandError error, String message) {
-            Objects.requireNonNull(error, "error");
-            Objects.requireNonNull(message, "message");
-            return onError(error, context -> message);
-        }
-
-        /**
-         * 指定单个错误类型的文案提供者
+         * 指定单个错误类型的处理器
          */
         public Builder onError(CommandError error, CommandErrorHandler handler) {
             Objects.requireNonNull(error, "error");
@@ -175,7 +163,7 @@ public final class SubCommandSpec {
         }
 
         /**
-         * 兜底文案提供者：未单独指定的错误类型走这里
+         * 兜底处理器：未单独指定的错误类型走这里
          */
         public Builder onError(CommandErrorHandler handler) {
             this.fallbackHandler = Objects.requireNonNull(handler, "handler");

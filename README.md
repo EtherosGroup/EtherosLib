@@ -3,7 +3,7 @@
 Etheros 系列插件的跨平台核心库插件，支持 Bukkit/Paper 与 Velocity。
 
 - 事件总线：跨插件共享的 `BusEvent` 投递，平台侧薄适配
-- 命令框架：注解声明命令与子命令，注册期构建发送者、参数与执行器，统一错误处理与 Tab 补全
+- 命令框架：注解声明命令与子命令，注册期构建发送者、参数与执行器，结构化错误上下文与 Tab 补全
 - 文本：平台无关 `Text`，按服务端能力自动渲染 Adventure Component 或 legacy `§` 字符串
 - 消息：`Messenger` 统一玩家/控制台消息，前缀与等级标签可配置
 - DI：基于 [EtherosFramework](https://github.com/EtherosGroup/EtherosFramework) 的容器、全局 Bean 共享与生命周期
@@ -41,9 +41,9 @@ EtherosLib 以宿主插件方式运行：
 ```kotlin
 dependencies {
     // Bukkit 端
-    compileOnly("cn.etheros.etheroslib:EtherosLib-Bukkit:2.4.0")
+    compileOnly("cn.etheros.etheroslib:EtherosLib-Bukkit:3.0.0")
     // Velocity 端
-    // compileOnly("cn.etheros.etheroslib:EtherosLib-Velocity:2.4.0")
+    // compileOnly("cn.etheros.etheroslib:EtherosLib-Velocity:3.0.0")
 }
 ```
 
@@ -275,23 +275,25 @@ messenger.player(BukkitTargets.of(player)).send("&a欢迎，{}", player.getName(
 
 ## 命令框架
 
+命令框架只负责**注册、解析、执行**与**结构化地报告错误**，不产生任何面向玩家的文本；
+提示文案、语言与发送通道由插件自己的 `CommandErrorHandler`（通常配合 `Messenger`）决定。
+
 ### 声明
 
 `@CommandHandler` 声明命令；`@SubCommand` 标注的方法是**注册期工厂**：无参、返回 `SubCommandSpec`。
-发送者、参数、执行器与错误文案都在工厂里声明，注册时调用一次并构建命令树。
+发送者与参数在工厂里声明，注册时调用一次并构建命令树。
 
 ```java
 @CommandHandler(name = "auth", aliases = {"a"}, permission = "etherosauth.use",
         description = "认证命令")
 public final class AuthCommand {
 
-    // /auth info
+    // /auth info <password>
     @SubCommand("info")
     public SubCommandSpec info() {
         return SubCommandSpec.builder()
                 .sender(Player.class)                                    // 只允许玩家执行
                 .parameter(CommandParameter.required("password", String.class))
-                .onError(CommandError.PLAYER_ONLY, "请以玩家身份执行")
                 .execute(context -> {
                     Player player = context.sender(Player.class);
                     String password = context.argument("password");
@@ -346,7 +348,7 @@ public final class ModeCompleter implements TabProvider {
 | 参数声明 | `CommandParameter.required/optional(名字, 类型)`，按声明顺序解析；自定义 `ArgumentType` 直接传入 |
 | 参数读取 | `context.argument("name")` 按赋值目标推断类型；`context.argument("name", Class)` 带类型检查 |
 | 可选参数 | 未提供时读取结果为 `null` |
-| 参数名 | 同时是查找键与错误/i18n 素材，建议使用稳定英文名（如 `password`），显示文案由 i18n 层翻译 |
+| 参数名 | 同时是查找键与 i18n 素材，建议使用稳定英文名（如 `password`） |
 
 ### 注册
 
@@ -356,7 +358,7 @@ private BukkitCommandRegistry commandRegistry;
 
 @Override
 public void onEnable() {
-    commandRegistry.setDefaultErrorHandler(this, i18n::message);   // 可选，插件级默认错误文案
+    commandRegistry.setDefaultErrorHandler(this, errorHandler);   // 可选，插件级兜底处理器
     commandRegistry.register(this, new AuthCommand());
 }
 
@@ -371,73 +373,84 @@ public void onDisable() {
 
 ### 错误处理
 
-框架把命令失败归为 7 种错误类型：
+框架把命令失败归为 7 种类型，全部通过 `CommandErrorContext` 提供结构化数据，不携带任何文案：
 
-| `CommandError` | 触发 | 上下文可用字段 | 内置默认文案 |
-|---|---|---|---|
-| `NO_PERMISSION` | 命令级或子命令级权限不足 | `permission`、`path` | `无权限：<perm>` |
-| `PLAYER_ONLY` | 声明游戏玩家类型，执行者不是玩家 | `requiredSenderType` | `该命令只能由玩家执行` |
-| `SENDER_MISMATCH` | 其他发送者类型不匹配 | `requiredSenderType` | `命令执行者类型不匹配：<类型>` |
-| `NO_EXECUTOR` | 节点没有执行器，只有子命令 | `usage`、`path` | 用法文案 |
-| `INVALID_ARGUMENT_COUNT` | 必选参数缺失或参数过多 | `usage`、`minArguments`、`maxArguments` | 用法文案 |
-| `INVALID_ARGUMENT` | 参数解析失败 | `argumentName`、`argumentInput`、`detail` | `错误：参数无效：<名>：<原因>` |
-| `EXECUTION_ERROR` | 执行器抛异常 | `exception` | `命令执行出错：<消息>` |
+| `CommandError` | 触发 | 上下文可用字段 |
+|---|---|---|
+| `NO_PERMISSION` | 命令级或子命令级权限不足 | `permission`、`path`、`subCommands`、`parameters` |
+| `PLAYER_ONLY` | 声明玩家类型，执行者不是玩家 | `requiredSenderType`、`path` |
+| `SENDER_MISMATCH` | 其他发送者类型不匹配 | `requiredSenderType`、`path` |
+| `NO_EXECUTOR` | 节点没有执行器，只能继续输入子命令 | `path`、`subCommands` |
+| `INVALID_ARGUMENT_COUNT` | 必选参数缺失或参数过多 | `parameters`、`minArguments`、`maxArguments`、`subCommands` |
+| `INVALID_ARGUMENT` | 参数解析失败 | `argumentName`、`argumentInput`、`detail`、`parameters` |
+| `EXECUTION_ERROR` | 执行器抛异常 | `exception`、`parameters` |
 
-错误文案按以下顺序查找，任一返回 `null` 继续回退，返回空串表示已处理、不再发送：
+所有类型还可取 `command()`、`label()`、`path()`、`args()`、`subCommands()`。
 
-1. 子命令 `.onError(错误类型, 文案 / 处理器)`
+处理器是 `void onError(CommandErrorContext)`，查找顺序（存在即接管，命中后不再询问后续层级）：
+
+1. 子命令 `.onError(错误类型, 处理器)`
 2. 子命令 `.onError(处理器)` 兜底
 3. 命令类实现 `CommandErrorHandler`
 4. 注册表 `setDefaultErrorHandler(plugin, handler)`
-5. 内置默认文案
 
-每个错误都会构造 `CommandErrorContext`，可用 `command()`、`label()`、`path()`、`error()` 拼 i18n key，`defaultMessage()` 取内置文案。
+**全部缺失时命令失败静默**；`EXECUTION_ERROR` 例外，会原样重抛给服务端记录。
+处理器自身抛出的异常记一条 WARNING 后被吞掉，不会影响服务端。
 
-执行器的异常语义：抛 `CommandArgumentException` 视为参数无效（`INVALID_ARGUMENT`）；其他异常按 `EXECUTION_ERROR` 处理——有自定义处理器则发送文案，否则按原样重新抛出。
+执行器抛 `CommandArgumentException` 视为参数无效（`INVALID_ARGUMENT`），其他异常按 `EXECUTION_ERROR` 处理。
 
-### i18n 接入
+### 接入 Messenger 与 i18n
 
-参数名建议用稳定英文键；翻译层负责把参数名、错误文案映射到当前语言：
+参数结构用 `parameters()` 暴露（`name()` / `optional()`），子命令名用 `subCommands()` 暴露，插件自己拼文案：
 
 ```java
-@CommandHandler(name = "auth")
-public final class AuthCommand implements CommandErrorHandler {
+@Configuration
+public class CommandErrorConfiguration {
 
     @Autowired
-    private Messages messages;   // 插件自己的 i18n 门面
+    private Messenger messenger;
 
-    @SubCommand("info")
-    public SubCommandSpec info() {
-        return SubCommandSpec.builder()
-                .parameter(CommandParameter.required("password", String.class))
-                .execute(context -> {
-                    String password = context.argument("password");
-                })
-                .build();
+    @Bean
+    public CommandErrorHandler commandErrorHandler() {
+        return context -> {
+            PlayerMessenger player = messenger.player(BukkitTargets.of(context.sender()));
+            switch (context.error()) {
+                case NO_PERMISSION:
+                    player.send("&c缺少权限：" + context.permission());
+                    break;
+                case PLAYER_ONLY:
+                    player.send("&c该命令只能由玩家执行");
+                    break;
+                case NO_EXECUTOR:
+                    player.send("&c用法：/" + context.label() + " <"
+                            + String.join("|", context.subCommands()) + ">");
+                    break;
+                case INVALID_ARGUMENT_COUNT:
+                    player.send("&c用法：/" + context.label()
+                            + usage(context.parameters()));
+                    break;
+                case INVALID_ARGUMENT:
+                    player.send("&c参数 " + context.argumentName() + " 无效：" + context.detail());
+                    break;
+                default:
+                    break;
+            }
+        };
     }
 
-    @Override
-    public String message(CommandErrorContext context) {
-        if (context.error() != CommandError.INVALID_ARGUMENT) {
-            return null;   // 其他错误走注册表默认或内置默认
+    private static String usage(List<CommandParameterInfo> parameters) {
+        StringBuilder builder = new StringBuilder();
+        for (CommandParameterInfo parameter : parameters) {
+            builder.append(' ').append(parameter.optional()
+                    ? '[' + parameter.name() + ']' : '<' + parameter.name() + '>');
         }
-        String name = messages.get("arg." + context.argumentName());   // arg.password → 密码 / password
-        return messages.get("command.invalid-argument", name, context.detail());
+        return builder.toString();
     }
 }
 ```
 
-```yaml
-# zh.yml
-arg.password: "密码"
-command.invalid-argument: "参数无效：{0}：{1}"
-
-# en.yml
-arg.password: "password"
-command.invalid-argument: "Invalid argument: {0}: {1}"
-```
-
-参数名只做查找键与 i18n key 后缀，显示文案由翻译层负责。内置用法文案由参数名拼接；需要用法也完全本地化时，可在 `CommandErrorHandler` 里按 `command()`、`path()` 自行拼装，或用 `defaultMessage()` 拼接兜底文案。
+要把文案换成语言包，只替换上面 `player.send(...)` 的字符串来源即可（参数名做 i18n key 后缀）。
+需要留档或通知管理员时，在同一处理器里补 `messenger.error(...)`。
 
 ### 规则
 
@@ -449,7 +462,7 @@ command.invalid-argument: "Invalid argument: {0}: {1}"
 | 发送者 | `.sender(Class)` 声明；不声明时任意发送者均可执行 |
 | 参数 | 按 `SubCommandSpec` 中 `CommandParameter` 的声明顺序解析，数量不符报 `INVALID_ARGUMENT_COUNT` |
 | 权限 | 命令级与子命令级权限分开校验，补全时无权限的子命令与候选隐藏 |
-| 错误 | 统一走 `CommandError` 与 `CommandErrorHandler`，见「错误处理」 |
+| 文本 | 框架不产生任何提示文案，用法与提示全部由 `CommandErrorHandler` 决定 |
 | 补全 | 子命令名 + 参数类型的 `suggest`，可用 `.completer(...)` 覆盖 |
 
 ### 参数类型
@@ -511,7 +524,7 @@ EtherosLib/
 - `ci.yml`：推 `master` 与 PR 时构建、跑测试、校验产物（jar 完整性、插件元数据、common/framework 合并、字节码版本）；
 - `release.yml`：推送 `v*` 标签时构建并创建 GitHub Release，附件为三个插件 jar 与 `SHA256SUMS.txt`；
 - `publish.yml`：推送 `v*` 标签或手动触发时构建并发布到 Maven Central，需要仓库 Secrets：`MAVEN_CENTRAL_USERNAME`、`MAVEN_CENTRAL_PASSWORD`、`GPG_SIGNING_KEY`、`GPG_SIGNING_PASSWORD`；
-- 发版流程：修改 `gradle.properties` 的 `projectVersion` → 提交 → 打同名标签（如 `v2.4.0`）→ 推送，`release.yml` 与 `publish.yml` 同时执行；标签与工程版本不一致时发布会失败。
+- 发版流程：修改 `gradle.properties` 的 `projectVersion` → 提交 → 打同名标签（如 `v3.0.0`）→ 推送，`release.yml` 与 `publish.yml` 同时执行；标签与工程版本不一致时发布会失败。
 
 ## 兼容性
 
@@ -519,6 +532,7 @@ EtherosLib/
 - Velocity：以 `velocity-api 3.4.0` 编译，Java 17 字节码；
 - 命令框架当前提供 Bukkit 后端，Velocity/BungeeCord 后端按平台需要接入；
 - 命令框架 2.0 起改为注册期 `SubCommandSpec` 声明，旧式反射声明（方法形参 + `@Arg`）已移除；
+- 命令框架 3.0 起不再产生任何提示文案：内置用法与默认错误文案已移除，改由插件实现 `CommandErrorHandler`；
 - 事件总线已覆盖 Bukkit 与 Velocity；
 - 文本渲染：Paper 1.16.5+ 使用 Adventure Component，其余版本自动降级 legacy `§`；RGB 颜色在低版本取最接近的命名颜色。
 

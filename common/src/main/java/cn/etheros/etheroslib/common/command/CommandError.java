@@ -3,8 +3,8 @@ package cn.etheros.etheroslib.common.command;
 /**
  * 命令错误类型
  *
- * <p>框架拒绝执行命令或执行失败时产生；{@link CommandErrorHandler} 据此给出自定义文案，
- * 每种类型都有内置默认文案（见 {@link CommandErrorContext#defaultMessage()}）
+ * <p>框架拒绝执行命令或执行失败时产生；{@link CommandErrorHandler} 据此决定如何处理，
+ * 框架本身不产生任何面向玩家的文本
  *
  * @author 西博卡兹
  * @since 2.0.0

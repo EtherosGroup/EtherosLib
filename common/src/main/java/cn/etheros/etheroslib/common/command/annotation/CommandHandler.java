@@ -31,6 +31,4 @@ public @interface CommandHandler {
     /** 描述 */
     String description() default "";
 
-    /** 用法 */
-    String usage() default "";
 }

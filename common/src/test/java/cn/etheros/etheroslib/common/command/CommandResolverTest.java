@@ -49,28 +49,29 @@ class CommandResolverTest {
     }
 
     @Test
-    void usesUsageWhenArgumentMissing() {
+    void missingArgumentFailsSilentlyWithoutHandler() {
         assertFalse(definition.execute(sender, "test", new String[]{"num"}));
-        assertEquals(Collections.singletonList("用法：/test num <n>"), sender.messages);
+        assertEquals(Collections.emptyList(), sender.messages);
     }
 
     @Test
-    void rejectsInvalidArgument() {
+    void invalidArgumentFailsSilentlyWithoutHandler() {
         assertFalse(definition.execute(sender, "test", new String[]{"num", "abc"}));
-        assertEquals(Collections.singletonList("错误：参数无效：n：不是整数"), sender.messages);
+        assertEquals(Collections.emptyList(), sender.messages);
     }
 
     @Test
     void rejectsSubCommandWithoutPermission() {
         assertFalse(definition.execute(sender, "test", new String[]{"secret"}));
-        assertEquals(Collections.singletonList("无权限：test.secret"), sender.messages);
+        assertEquals(Collections.emptyList(), sender.messages);
+        assertEquals(Collections.emptyList(), handler.calls);
     }
 
     @Test
     void rejectsWhenRootPermissionMissing() {
         FakeCommandSender anonymous = new FakeCommandSender();
         assertFalse(definition.execute(anonymous, "test", new String[]{"sub"}));
-        assertEquals(Collections.singletonList("无权限：test.use"), anonymous.messages);
+        assertEquals(Collections.emptyList(), anonymous.messages);
     }
 
     @Test
@@ -101,7 +102,8 @@ class CommandResolverTest {
     @Test
     void rejectsSenderTypeMismatch() {
         assertFalse(definition.execute(sender, "test", new String[]{"rawonly"}));
-        assertEquals(Collections.singletonList("命令执行者类型不匹配：CustomSender"), sender.messages);
+        assertEquals(Collections.emptyList(), sender.messages);
+        assertEquals(Collections.emptyList(), handler.calls);
     }
 
     @Test

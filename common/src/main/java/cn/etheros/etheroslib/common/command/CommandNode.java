@@ -28,7 +28,6 @@ final class CommandNode {
     private CommandAction action;
     private String permission = "";
     private String description = "";
-    private String usage = "";
 
     CommandNode(String name, CommandNode parent) {
         this.name = name;
@@ -67,14 +66,6 @@ final class CommandNode {
         this.description = description == null ? "" : description;
     }
 
-    String usage() {
-        return usage;
-    }
-
-    void setUsage(String usage) {
-        this.usage = usage == null ? "" : usage;
-    }
-
     CommandNode child(String literal) {
         String key = literal.toLowerCase(Locale.ROOT);
         CommandNode node = children.get(key);
@@ -107,6 +98,16 @@ final class CommandNode {
 
     List<CommandNode> childNodes() {
         return new ArrayList<CommandNode>(childNodes);
+    }
+
+    /** 直接子命令的规范名，按字典序排序以保证跨 JVM 稳定 */
+    List<String> subCommandNames() {
+        List<String> names = new ArrayList<String>(childNodes.size());
+        for (CommandNode child : childNodes) {
+            names.add(child.name);
+        }
+        Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+        return names;
     }
 
     /** 从根子节点开始的规范名路径 */

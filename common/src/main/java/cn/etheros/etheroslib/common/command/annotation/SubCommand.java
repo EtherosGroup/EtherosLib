@@ -33,6 +33,4 @@ public @interface SubCommand {
     /** 描述 */
     String description() default "";
 
-    /** 用法，空串时按参数自动生成 */
-    String usage() default "";
 }

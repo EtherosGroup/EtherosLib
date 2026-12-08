@@ -8,18 +8,22 @@ import java.util.Objects;
 /**
  * 命令错误上下文
  *
- * <p>框架拒绝执行或执行失败时构造，交给 {@link CommandErrorHandler} 生成文案。
- * 字段按错误类型取用，不适用的字段为空串、null 或 0：
+ * <p>框架拒绝执行或执行失败时构造，交给 {@link CommandErrorHandler} 处理。
+ * 本类只承载结构化数据，不产生任何面向玩家的文本。
+ *
+ * <p>字段按错误类型取用，不适用的字段为空串、null、0 或空列表：
  *
  * <ul>
  *   <li>{@link CommandError#NO_PERMISSION}：{@link #permission()}</li>
  *   <li>{@link CommandError#PLAYER_ONLY}、{@link CommandError#SENDER_MISMATCH}：{@link #requiredSenderType()}</li>
- *   <li>{@link CommandError#NO_EXECUTOR}、{@link CommandError#INVALID_ARGUMENT_COUNT}：{@link #usage()}、{@link #minArguments()}、{@link #maxArguments()}</li>
+ *   <li>{@link CommandError#NO_EXECUTOR}：{@link #path()} 与 {@link #subCommands()}，表示该节点只能继续输入子命令</li>
+ *   <li>{@link CommandError#INVALID_ARGUMENT_COUNT}：{@link #parameters()}、{@link #minArguments()}、{@link #maxArguments()}</li>
  *   <li>{@link CommandError#INVALID_ARGUMENT}：{@link #argumentName()}、{@link #argumentInput()}、{@link #detail()}</li>
  *   <li>{@link CommandError#EXECUTION_ERROR}：{@link #exception()}</li>
  * </ul>
  *
- * <p>所有错误类型都可用 {@link #command()}、{@link #label()}、{@link #path()}、{@link #args()} 拼装 i18n key
+ * <p>所有错误类型都可用 {@link #command()}、{@link #label()}、{@link #path()}、{@link #args()}
+ * 与 {@link #subCommands()} 拼装提示或 i18n key
  *
  * @author 西博卡兹
  * @since 2.0.0
@@ -31,10 +35,11 @@ public final class CommandErrorContext {
     private final String command;
     private final String label;
     private final List<String> path;
+    private final List<String> subCommands;
     private final String[] args;
     private final String permission;
     private final Class<?> requiredSenderType;
-    private final String usage;
+    private final List<CommandParameterInfo> parameters;
     private final int minArguments;
     private final int maxArguments;
     private final String argumentName;
@@ -43,19 +48,23 @@ public final class CommandErrorContext {
     private final Throwable exception;
 
     private CommandErrorContext(CommandError error, CommandSender sender, String command, String label,
-                                List<String> path, String[] args, String permission, Class<?> requiredSenderType,
-                                String usage, int minArguments, int maxArguments, String argumentName,
-                                String argumentInput, String detail, Throwable exception) {
+                                List<String> path, List<String> subCommands, String[] args, String permission,
+                                Class<?> requiredSenderType, List<CommandParameterInfo> parameters,
+                                int minArguments, int maxArguments, String argumentName, String argumentInput,
+                                String detail, Throwable exception) {
         this.error = Objects.requireNonNull(error, "error");
         this.sender = Objects.requireNonNull(sender, "sender");
         this.command = command == null ? "" : command;
         this.label = label == null ? this.command : label;
         this.path = Collections.unmodifiableList(new ArrayList<String>(
                 path == null ? Collections.<String>emptyList() : path));
+        this.subCommands = Collections.unmodifiableList(new ArrayList<String>(
+                subCommands == null ? Collections.<String>emptyList() : subCommands));
         this.args = args == null ? new String[0] : args.clone();
         this.permission = permission == null ? "" : permission;
         this.requiredSenderType = requiredSenderType;
-        this.usage = usage == null ? "" : usage;
+        this.parameters = Collections.unmodifiableList(new ArrayList<CommandParameterInfo>(
+                parameters == null ? Collections.<CommandParameterInfo>emptyList() : parameters));
         this.minArguments = minArguments;
         this.maxArguments = maxArguments;
         this.argumentName = argumentName == null ? "" : argumentName;
@@ -65,34 +74,45 @@ public final class CommandErrorContext {
     }
 
     static CommandErrorContext permissionDenied(CommandSender sender, String command, String label,
-                                                String[] args, List<String> path, String permission) {
-        return new CommandErrorContext(CommandError.NO_PERMISSION, sender, command, label, path, args,
-                permission, null, "", 0, 0, "", "", "", null);
+                                                List<String> path, List<String> subCommands, String[] args,
+                                                String permission, List<CommandParameterInfo> parameters) {
+        return new CommandErrorContext(CommandError.NO_PERMISSION, sender, command, label, path, subCommands, args,
+                permission, null, parameters, 0, 0, "", "", "", null);
     }
 
     static CommandErrorContext senderMismatch(CommandError error, CommandSender sender, String command, String label,
-                                             String[] args, List<String> path, Class<?> requiredSenderType) {
-        return new CommandErrorContext(error, sender, command, label, path, args,
-                "", requiredSenderType, "", 0, 0, "", "", "", null);
+                                              List<String> path, List<String> subCommands, String[] args,
+                                              Class<?> requiredSenderType, List<CommandParameterInfo> parameters) {
+        return new CommandErrorContext(error, sender, command, label, path, subCommands, args,
+                "", requiredSenderType, parameters, 0, 0, "", "", "", null);
     }
 
-    static CommandErrorContext usageRequired(CommandError error, CommandSender sender, String command, String label,
-                                            String[] args, List<String> path, String usage, int min, int max) {
-        return new CommandErrorContext(error, sender, command, label, path, args,
-                "", null, usage, min, max, "", "", "", null);
+    static CommandErrorContext noExecutor(CommandSender sender, String command, String label,
+                                          List<String> path, List<String> subCommands, String[] args) {
+        return new CommandErrorContext(CommandError.NO_EXECUTOR, sender, command, label, path, subCommands, args,
+                "", null, null, 0, 0, "", "", "", null);
     }
 
-    static CommandErrorContext invalidArgument(CommandSender sender, String command, String label, String[] args,
-                                               List<String> path, String argumentName, String argumentInput,
-                                               String detail) {
-        return new CommandErrorContext(CommandError.INVALID_ARGUMENT, sender, command, label, path, args,
-                "", null, "", 0, 0, argumentName, argumentInput, detail, null);
+    static CommandErrorContext invalidArgumentCount(CommandSender sender, String command, String label,
+                                                    List<String> path, List<String> subCommands, String[] args,
+                                                    List<CommandParameterInfo> parameters, int min, int max) {
+        return new CommandErrorContext(CommandError.INVALID_ARGUMENT_COUNT, sender, command, label, path, subCommands,
+                args, "", null, parameters, min, max, "", "", "", null);
     }
 
-    static CommandErrorContext executionError(CommandSender sender, String command, String label, String[] args,
-                                              List<String> path, Throwable exception) {
-        return new CommandErrorContext(CommandError.EXECUTION_ERROR, sender, command, label, path, args,
-                "", null, "", 0, 0, "", "", "", exception);
+    static CommandErrorContext invalidArgument(CommandSender sender, String command, String label,
+                                               List<String> path, List<String> subCommands, String[] args,
+                                               List<CommandParameterInfo> parameters, String argumentName,
+                                               String argumentInput, String detail) {
+        return new CommandErrorContext(CommandError.INVALID_ARGUMENT, sender, command, label, path, subCommands, args,
+                "", null, parameters, 0, 0, argumentName, argumentInput, detail, null);
+    }
+
+    static CommandErrorContext executionError(CommandSender sender, String command, String label,
+                                              List<String> path, List<String> subCommands, String[] args,
+                                              List<CommandParameterInfo> parameters, Throwable exception) {
+        return new CommandErrorContext(CommandError.EXECUTION_ERROR, sender, command, label, path, subCommands, args,
+                "", null, parameters, 0, 0, "", "", "", exception);
     }
 
     /** 错误类型 */
@@ -120,6 +140,15 @@ public final class CommandErrorContext {
         return path;
     }
 
+    /**
+     * 错误所在节点的直接子命令名，使用规范名而非别名，按字典序排序
+     *
+     * <p>节点没有子命令时为空列表；{@link CommandError#NO_EXECUTOR} 时即唯一可继续输入的候选项
+     */
+    public List<String> subCommands() {
+        return subCommands;
+    }
+
     /** 原始参数，含子命令段 */
     public String[] args() {
         return args.clone();
@@ -135,17 +164,21 @@ public final class CommandErrorContext {
         return requiredSenderType;
     }
 
-    /** 用法文案；仅 {@link CommandError#NO_EXECUTOR}、{@link CommandError#INVALID_ARGUMENT_COUNT} 有值 */
-    public String usage() {
-        return usage;
+    /**
+     * 错误所在节点的参数结构，按声明顺序
+     *
+     * <p>节点没有执行器（{@link CommandError#NO_EXECUTOR}）或错误发生在根节点权限校验时为空列表
+     */
+    public List<CommandParameterInfo> parameters() {
+        return parameters;
     }
 
-    /** 参数数量下限；仅 {@link CommandError#INVALID_ARGUMENT_COUNT} 有效 */
+    /** 参数数量下限，等于必选参数个数；仅 {@link CommandError#INVALID_ARGUMENT_COUNT} 有效 */
     public int minArguments() {
         return minArguments;
     }
 
-    /** 参数数量上限；仅 {@link CommandError#INVALID_ARGUMENT_COUNT} 有效 */
+    /** 参数数量上限，等于参数总数；仅 {@link CommandError#INVALID_ARGUMENT_COUNT} 有效 */
     public int maxArguments() {
         return maxArguments;
     }
@@ -160,7 +193,7 @@ public final class CommandErrorContext {
         return argumentInput;
     }
 
-    /** 解析失败原因；仅 {@link CommandError#INVALID_ARGUMENT} 有值 */
+    /** 解析失败原因，由参数类型给出；仅 {@link CommandError#INVALID_ARGUMENT} 有值 */
     public String detail() {
         return detail;
     }
@@ -168,31 +201,5 @@ public final class CommandErrorContext {
     /** 执行器异常；仅 {@link CommandError#EXECUTION_ERROR} 有值 */
     public Throwable exception() {
         return exception;
-    }
-
-    /**
-     * 内置默认文案
-     *
-     * <p>可用于在自定义文案前后拼接，如 {@code "§c" + context.defaultMessage()}
-     */
-    public String defaultMessage() {
-        switch (error) {
-            case NO_PERMISSION:
-                return "无权限：" + permission;
-            case PLAYER_ONLY:
-                return "该命令只能由玩家执行";
-            case SENDER_MISMATCH:
-                return "命令执行者类型不匹配：" + (requiredSenderType == null ? "" : requiredSenderType.getSimpleName());
-            case NO_EXECUTOR:
-            case INVALID_ARGUMENT_COUNT:
-                return usage;
-            case INVALID_ARGUMENT:
-                return "错误：参数无效：" + (argumentName.isEmpty() ? "" : argumentName + "：") + detail;
-            case EXECUTION_ERROR:
-                return "命令执行出错：" + (exception == null || exception.getMessage() == null
-                        ? "" : exception.getMessage());
-            default:
-                return "";
-        }
     }
 }

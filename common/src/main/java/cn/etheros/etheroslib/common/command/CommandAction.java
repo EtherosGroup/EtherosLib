@@ -19,6 +19,7 @@ final class CommandAction {
 
     private final Class<?> senderType;
     private final List<CommandParameter> parameters;
+    private final List<CommandParameterInfo> parameterInfos;
     private final CommandExecutor executor;
     private final Map<CommandError, CommandErrorHandler> handlers;
     private final CommandErrorHandler fallbackHandler;
@@ -26,6 +27,11 @@ final class CommandAction {
     CommandAction(SubCommandSpec spec) {
         this.senderType = spec.senderType();
         this.parameters = Collections.unmodifiableList(new ArrayList<CommandParameter>(spec.parameters()));
+        List<CommandParameterInfo> infos = new ArrayList<CommandParameterInfo>(this.parameters.size());
+        for (CommandParameter parameter : this.parameters) {
+            infos.add(new CommandParameterInfo(parameter.name(), parameter.optional()));
+        }
+        this.parameterInfos = Collections.unmodifiableList(infos);
         this.executor = spec.executor();
         EnumMap<CommandError, CommandErrorHandler> copiedHandlers =
                 new EnumMap<CommandError, CommandErrorHandler>(CommandError.class);
@@ -40,6 +46,11 @@ final class CommandAction {
 
     List<CommandParameter> parameters() {
         return parameters;
+    }
+
+    /** 参数结构，交给错误处理器使用 */
+    List<CommandParameterInfo> parameterInfos() {
+        return parameterInfos;
     }
 
     CommandExecutor executor() {
@@ -66,17 +77,6 @@ final class CommandAction {
             }
         }
         return required;
-    }
-
-    String parameterUsage() {
-        StringBuilder builder = new StringBuilder();
-        for (CommandParameter parameter : parameters) {
-            if (builder.length() > 0) {
-                builder.append(' ');
-            }
-            builder.append(parameter.usage());
-        }
-        return builder.toString();
     }
 
     Collection<String> suggest(int index, TabContext context) {

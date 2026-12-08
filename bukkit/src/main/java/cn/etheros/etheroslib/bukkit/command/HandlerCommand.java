@@ -16,7 +16,8 @@ public final class HandlerCommand extends Command {
     private final CommandDefinition definition;
 
     HandlerCommand(CommandDefinition definition) {
-        super(definition.name(), definition.description(), definition.usage(), definition.aliases());
+        // usage 留空：命令框架不产生任何提示文本，失败提示由插件的 CommandErrorHandler 决定
+        super(definition.name(), definition.description(), "", definition.aliases());
         this.definition = definition;
         if (!definition.permission().isEmpty()) {
             setPermission(definition.permission());

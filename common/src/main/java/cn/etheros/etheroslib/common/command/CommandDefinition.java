@@ -17,16 +17,14 @@ public final class CommandDefinition {
     private final List<String> aliases;
     private final String permission;
     private final String description;
-    private final String usage;
     private final CommandResolver resolver;
 
     CommandDefinition(String name, List<String> aliases, String permission, String description,
-                      String usage, CommandResolver resolver) {
+                      CommandResolver resolver) {
         this.name = name;
         this.aliases = Collections.unmodifiableList(aliases);
         this.permission = permission == null ? "" : permission;
         this.description = description == null ? "" : description;
-        this.usage = usage == null ? "" : usage;
         this.resolver = resolver;
     }
 
@@ -44,10 +42,6 @@ public final class CommandDefinition {
 
     public String description() {
         return description;
-    }
-
-    public String usage() {
-        return usage;
     }
 
     public boolean execute(CommandSender sender, String label, String[] args) {

@@ -39,7 +39,6 @@ public final class CommandHandlerParser {
         CommandNode root = new CommandNode(annotation.name(), null);
         root.setPermission(annotation.permission());
         root.setDescription(annotation.description());
-        root.setUsage(annotation.usage());
         boolean commandHasAliases = annotation.aliases().length > 0;
         for (Method method : type.getDeclaredMethods()) {
             SubCommand subCommand = method.getAnnotation(SubCommand.class);
@@ -60,7 +59,6 @@ public final class CommandHandlerParser {
             }
             node.setAction(parseAction(handler, method));
             node.setDescription(subCommand.description());
-            node.setUsage(subCommand.usage());
             if (node.parent() == null) {
                 // 根执行器默认沿用命令级权限，显式声明时覆盖
                 if (!subCommand.permission().isEmpty()) {
@@ -81,7 +79,7 @@ public final class CommandHandlerParser {
         CommandErrorHandler commandErrorHandler = handler instanceof CommandErrorHandler
                 ? (CommandErrorHandler) handler : null;
         return new CommandDefinition(annotation.name(), Arrays.asList(annotation.aliases()),
-                annotation.permission(), annotation.description(), annotation.usage(),
+                annotation.permission(), annotation.description(),
                 new CommandResolver(root, commandErrorHandler, defaultErrorHandler));
     }
 
